@@ -1,5 +1,8 @@
 name: build
-on: [push, pull_request]
+# Disabled for now: no build on push or pull request. Runs only when started by hand from the Actions tab.
+# To turn it back on, restore the line below and remove workflow_dispatch.
+# on: [push, pull_request]
+on: workflow_dispatch
 jobs:
   build:
     strategy:
