@@ -42,11 +42,18 @@ Defaults: Electrum `ssl://electrum.blockstream.info:50002`, Esplora `https://blo
 addresses are yours; point the wallet at your own Electrum server or Esplora for privacy. Broadcasting asks for a
 confirmation.
 
-### A Mac app to share
+### Apps to share
 
 `tools/make_macos_app.sh` builds `dist/Peach Quantum Wallet.app` (Apple Silicon) and a zip of it to send. It is signed ad hoc, not
 notarized, so macOS blocks the first open of a downloaded copy: right-click the app, choose Open, then Open again (or, on
 recent macOS, System Settings → Privacy & Security → Open Anyway). Alternatively: `xattr -dr com.apple.quarantine "Peach Quantum Wallet.app"`.
+
+`tools/make_windows_linux.sh` cross-builds in Docker (`tools/cross/Dockerfile`) and writes to `dist/`:
+
+* `Peach-Quantum-Wallet-<version>-windows-x64.zip`: one `.exe` with the icon inside and no extra DLLs. It is unsigned, so
+  Windows SmartScreen warns on the first start: click "More info", then "Run anyway".
+* `peach-quantum-wallet-<version>-linux-x64.tar.gz` and `-linux-arm64.tar.gz`: the program, an icon, a `.desktop` launcher
+  and `install.sh`, which installs for the current user. It needs glibc 2.29 or newer (Ubuntu 20.04, Debian 11 and later).
 
 ## How it works
 
