@@ -704,7 +704,7 @@ impl App {
             ui.add(egui::Image::new(&self.logo.large).fit_to_exact_size(egui::vec2(150.0, 150.0)));
             ui.add_space(4.0);
             ui.label(title(theme::NAME, 34.0));
-            ui.label(RichText::new("Quantum-safe bitcoin with SegWit PQSB: P2WSH locks with pins, by Espresso Systems").color(theme::MUTED));
+            ui.label(RichText::new("Quantum-safe Bitcoin with SegWit PQSB: P2WSH locks with pins, invented by Espresso Systems").color(theme::MUTED));
             ui.add_space(10.0);
         });
         egui::Frame::group(ui.style()).show(ui, |ui| {
