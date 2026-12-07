@@ -25,8 +25,10 @@ The apps for Windows, macOS and Linux are on the **[latest release page](https:/
 The apps are not signed, so the first start needs one extra step:
 
 * **Windows:** SmartScreen warns. Click "More info", then "Run anyway".
-* **macOS:** right-click the app, choose Open, then Open again (on recent macOS: System Settings → Privacy & Security →
-  Open Anyway).
+* **macOS:** unzip, move the app to Applications and double-click it. macOS says it cannot verify the app: click
+  **Done** (not "Move to Trash"). Then open System Settings → Privacy & Security, scroll down to "Peach Quantum Wallet
+  was blocked", click **Open Anyway** and confirm with your password. This is needed once. (Right-click → Open no
+  longer works since macOS 15.) Or, in Terminal: `xattr -dr com.apple.quarantine "/Applications/Peach Quantum Wallet.app"`.
 * **Linux:** unpack the archive and run `./install.sh` to add the app to your applications menu, or run
   `./peach-quantum-wallet` directly. Needs Ubuntu 20.04, Debian 11 or newer.
 
@@ -76,8 +78,9 @@ confirmation.
 ### Apps to share
 
 `tools/make_macos_app.sh` builds `dist/Peach Quantum Wallet.app` (Apple Silicon) and a zip of it to send. It is signed ad hoc, not
-notarized, so macOS blocks the first open of a downloaded copy: right-click the app, choose Open, then Open again (or, on
-recent macOS, System Settings → Privacy & Security → Open Anyway). Alternatively: `xattr -dr com.apple.quarantine "Peach Quantum Wallet.app"`.
+notarized, so macOS blocks the first open of a downloaded copy: try to open it, click Done, then System Settings →
+Privacy & Security → Open Anyway. Alternatively: `xattr -dr com.apple.quarantine "Peach Quantum Wallet.app"`. Only a
+Developer ID signature plus Apple notarization (paid Apple Developer Program) removes the warning.
 
 `tools/make_windows_linux.sh` cross-builds in Docker (`tools/cross/Dockerfile`) and writes to `dist/`:
 
