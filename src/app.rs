@@ -508,7 +508,7 @@ impl App {
         let card = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
             egui::Frame::new()
                 .fill(theme::CARD)
-                .stroke(egui::Stroke::new(1.0, theme::PRIMARY_MILD))
+                .stroke(egui::Stroke::new(1.0_f32, theme::PRIMARY_MILD))
                 .corner_radius(12)
                 .inner_margin(16)
                 .show(ui, |ui| {
@@ -1530,7 +1530,7 @@ fn information_ui(ui: &mut egui::Ui, logo: &theme::Logo) {
     let card = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
         egui::Frame::new()
             .fill(theme::CARD)
-            .stroke(egui::Stroke::new(1.0, theme::PRIMARY_MILD))
+            .stroke(egui::Stroke::new(1.0_f32, theme::PRIMARY_MILD))
             .corner_radius(12)
             .inner_margin(16)
             .show(ui, |ui| {
