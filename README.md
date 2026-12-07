@@ -2,6 +2,36 @@
 
 <img src="assets/logo-512.png" width="128" alt="Peach Quantum Wallet">
 
+## Watch: how it works
+
+[![Peach Quantum Wallet, explained (YouTube)](https://img.youtube.com/vi/P56DuENd8fk/maxresdefault.jpg)](https://www.youtube.com/watch?v=P56DuENd8fk)
+
+▶ [Watch on YouTube](https://www.youtube.com/watch?v=P56DuENd8fk)
+
+## Download
+
+The apps for Windows, macOS and Linux are on the **[latest release page](https://github.com/AlexBrou/peach-quantum-wallet/releases/latest)**
+(all versions: [releases](https://github.com/AlexBrou/peach-quantum-wallet/releases)). Pick the file for your computer:
+
+| Computer | File |
+|---|---|
+| Windows 10 or 11 (64-bit) | `Peach-Quantum-Wallet-<version>-windows-x64.zip` |
+| Mac with Apple Silicon (M1 or later) | `Peach-Quantum-Wallet-<version>-macos-arm64.zip` |
+| Linux on Intel or AMD | `peach-quantum-wallet-<version>-linux-x64.tar.gz` |
+| Linux on ARM | `peach-quantum-wallet-<version>-linux-arm64.tar.gz` |
+
+**Experimental, unaudited software:** try it on regtest or with small amounts first.
+
+The apps are not signed, so the first start needs one extra step:
+
+* **Windows:** SmartScreen warns. Click "More info", then "Run anyway".
+* **macOS:** right-click the app, choose Open, then Open again (on recent macOS: System Settings → Privacy & Security →
+  Open Anyway).
+* **Linux:** unpack the archive and run `./install.sh` to add the app to your applications menu, or run
+  `./peach-quantum-wallet` directly. Needs Ubuntu 20.04, Debian 11 or newer.
+
+## About
+
 A desktop wallet for **SegWit PQSB**, the quantum-safe P2WSH lock with pins from
 [EspressoSystems/PQSB](https://github.com/EspressoSystems/PQSB) (`pqai-btc-everything/implementation-app`, `qsb2/p2wsh_pins.py`).
 It takes a 12- or 24-word BIP 39 seed, derives every lock's secrets from it deterministically, finds its spends on the GPU
