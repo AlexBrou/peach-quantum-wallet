@@ -32,13 +32,14 @@ and a Vulkan driver for the GPU search. Windows uses DirectX 12. Nothing is writ
 nigiri start
 ```
 
-Open the wallet on **Regtest** with Electrum at `tcp://localhost:50000` or Esplora at `http://localhost:3000` (the defaults).
+The wallet opens on **Mainnet** by default. For regtest, choose **Regtest (nigiri)**: the server becomes Electrum at
+`tcp://localhost:50000` or Esplora at `http://localhost:3000`.
 The Receive tab has a **Fund** button that calls nigiri's faucet, which pays the address and mines a block. Mine further blocks
 with `nigiri rpc -generate 1`.
 
 ### Mainnet
 
-Defaults: Electrum `ssl://electrum.blockstream.info:50002`, Esplora `https://blockstream.info/api`. A public server learns which
+The default network. Servers: Electrum `ssl://electrum.blockstream.info:50002`, Esplora `https://blockstream.info/api`. A public server learns which
 addresses are yours; point the wallet at your own Electrum server or Esplora for privacy. Broadcasting asks for a
 confirmation.
 
@@ -56,6 +57,8 @@ recent macOS, System Settings → Privacy & Security → Open Anyway). Alternati
   and `install.sh`, which installs for the current user. It needs glibc 2.29 or newer (Ubuntu 20.04, Debian 11 and later).
 
 ## How it works
+
+How a vault's secrets come from the words, step by step, and why no two vaults share them: [DETERMINISTIC_SECRET_GENERATION.md](DETERMINISTIC_SECRET_GENERATION.md).
 
 ### The lock
 
@@ -158,6 +161,7 @@ cargo test --release --test regtest -- --ignored --test-threads=1      # with ni
 | `tests/spend.rs` | whole spends on the CPU engine accepted by consensus, final with no RBF, 51 witness items, 120 arrangements left, deterministic; every witness item altered, positions exchanged, items added or dropped, one satoshi less, another locktime, an RBF sequence, another payee, another vault, another amount: all refused |
 | `tests/wallet.rs` | against an in-memory chain: fresh addresses never reused (handed out, funded or reserved for change), the 20-address gap of a restore, statuses and balances, the dust rule at its edge, one coin a spend, a vault paid twice needing the override after its first spend, no second broadcast, no payment to itself, change never the recipient and no payment to an own vault with history, mainnet levels, the history (amounts, fees, order), the ratings and the paper's 88-bit figure |
 | `tests/gpu.rs` (ignored) | the GPU reports exactly the CPU's locktimes at all 64 offsets of the locktime and on real jobs of every level; a level-80 spend on the GPU |
+| `tests/properties.rs` | random seeds, passphrases, coins, levels and indexes: every property the Lean spec proves, checked on the Rust derivation, and no secret shared with neighbouring vaults |
 | `tests/regtest.rs` (ignored) | over Electrum and Esplora: receive, pay with change, a restore from the seed, sweep the change; every spend relayed by Bitcoin Core and mined; level 80 on both |
 | `src/*` unit tests | the paper's `r`, script numbers, the BIP 143 preimage against rust-bitcoin's, arrangements |
 
@@ -185,6 +189,7 @@ on all three; it has not run yet).
 |---|---|
 | `src/lock.rs` | the predicate, the pinned script, picks, arrangements, the signer's choice, the witness, the figures |
 | `src/derive.rs` | BIP 39 → BIP 32 → each vault's scalars and key |
+| `lean/` | the derivation in Lean 4, with proofs (`PqsbSpec/Proofs.lean`) and `pqsb-derive`, which prints vaults for `tools/compare_lean.sh` to compare with Rust's |
 | `src/txbuild.rs` | the spend transaction and its BIP 143 preimages |
 | `src/search/` | the job, the GPU engine (`gpu.rs`, WGSL), the CPU engine, the driver |
 | `src/verify.rs` | the checks before broadcast |

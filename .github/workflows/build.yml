@@ -1,23 +1,64 @@
 name: build
-# Disabled for now: no build on push or pull request. Runs only when started by hand from the Actions tab.
-# To turn it back on, restore the line below and remove workflow_dispatch.
-# on: [push, pull_request]
-on: workflow_dispatch
+# Runs on every push and pull request, and by hand from the Actions tab.
+on: [push, pull_request, workflow_dispatch]
+
 jobs:
+  # Build and test on the three systems. `cargo test` includes the property tests (tests/properties.rs).
   build:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # More random wallets than the local default of 64.
+      PQSB_CASES: 256
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Linux packages for the window
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libwayland-dev
+      - name: Windows C flags for bitcoinconsensus
+        # bitcoinconsensus links libsecp256k1 statically, which its header must be told (SECP256K1_STATIC), and its C++
+        # code calls the ellswift module, which its build leaves out. Without these the link fails with
+        # unresolved __imp_secp256k1_* symbols. The same fix as tools/cross/Dockerfile, for MSVC.
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "CFLAGS=-DSECP256K1_STATIC -DENABLE_MODULE_ELLSWIFT=1" >> "$GITHUB_ENV"
+          echo "CXXFLAGS=-DSECP256K1_STATIC" >> "$GITHUB_ENV"
       - run: cargo build --release
       - run: cargo test --release
       - name: Clippy
         if: runner.os == 'Linux'
         run: cargo clippy --release --all-targets
+
+  # The Lean specification: check every proof, then derive the same vaults with Rust and with Lean and compare them
+  # byte for byte (DETERMINISTIC_SECRET_GENERATION.md, "How this is checked").
+  spec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux packages for the window
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libwayland-dev
+      - name: Install Lean
+        # elan, Lean's version manager, installs the version pinned in lean/lean-toolchain on first use.
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check the proofs
+        working-directory: lean
+        run: lake build
+      - name: No unfinished proofs
+        # A `sorry` or `admit` would let a theorem through unproved, and native_decide trusts compiled code instead
+        # of the kernel; none may appear.
+        run: |
+          if grep -rnwE 'sorry|admit|native_decide' lean/PqsbSpec lean/Main.lean; then
+            echo "unfinished or unchecked proof"; exit 1
+          fi
+      - name: Rust and Lean derive the same vaults
+        run: tools/compare_lean.sh 100

@@ -2,4 +2,7 @@
 *.bmp
 /dist
 
+/lean/.lake
+
+# macOS Finder files, in every folder
 .DS_Store

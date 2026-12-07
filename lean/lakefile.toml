@@ -1,0 +1,12 @@
+name = "pqsb_spec"
+version = "0.1.0"
+defaultTargets = ["PqsbSpec", "pqsb-derive"]
+
+# The derivation (spec v1) and the proofs about it.
+[[lean_lib]]
+name = "PqsbSpec"
+
+# Prints vaults in the same format as the Rust `dump_vaults` example, for tools/compare_lean.sh.
+[[lean_exe]]
+name = "pqsb-derive"
+root = "Main"

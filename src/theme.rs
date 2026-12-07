@@ -5,6 +5,8 @@ use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, RichTex
 use std::sync::Arc;
 
 pub const NAME: &str = "Peach Quantum Wallet";
+/// The app's version, from Cargo.toml.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // peachbitcoin.com's palette (its CSS variables)
 pub const PRIMARY: Color32 = Color32::from_rgb(0xF5, 0x65, 0x22); // --color-primary-main

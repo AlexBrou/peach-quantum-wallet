@@ -172,9 +172,9 @@ impl App {
             settings_gap: crate::wallet::GAP.to_string(),
             tx,
             rx,
-            network: Network::Regtest,
+            network: Network::Bitcoin,
             kind: Kind::Electrum,
-            url: default_url(Network::Regtest, Kind::Electrum).into(),
+            url: default_url(Network::Bitcoin, Kind::Electrum).into(),
             seed: String::new(),
             passphrase: String::new(),
             show_seed: false,
@@ -224,6 +224,7 @@ impl App {
             0 if p.waited(1.0) => {
                 self.seed = derive::new_mnemonic(12).unwrap().to_string();
                 self.network = Network::Regtest;
+                self.url = default_url(self.network, self.kind).into();
                 p.shoot(ctx, "01-unlock");
             }
             1 => {
@@ -704,6 +705,7 @@ impl App {
             ui.add(egui::Image::new(&self.logo.large).fit_to_exact_size(egui::vec2(150.0, 150.0)));
             ui.add_space(4.0);
             ui.label(title(theme::NAME, 34.0));
+            ui.label(RichText::new(format!("version {}", theme::VERSION)).color(theme::MUTED));
             ui.label(RichText::new("Quantum-safe Bitcoin with SegWit PQSB: P2WSH locks with pins, invented by Espresso Systems").color(theme::MUTED));
             ui.add_space(10.0);
         });
@@ -713,8 +715,8 @@ impl App {
                 ui.label("Network");
                 ui.horizontal(|ui| {
                     let before = (self.network, self.kind);
-                    ui.selectable_value(&mut self.network, Network::Regtest, "Regtest (nigiri)");
                     ui.selectable_value(&mut self.network, Network::Bitcoin, RichText::new("Mainnet").color(theme::DANGER));
+                    ui.selectable_value(&mut self.network, Network::Regtest, "Regtest (nigiri)");
                     if before.0 != self.network {
                         self.url = default_url(self.network, self.kind).into();
                     }
@@ -813,6 +815,8 @@ impl App {
         ui.horizontal(|ui| {
             ui.add(egui::Image::new(&self.logo.small).fit_to_exact_size(egui::vec2(34.0, 34.0)));
             ui.label(title(theme::NAME, 21.0));
+            ui.label(RichText::new(format!("v{}", theme::VERSION)).color(theme::MUTED))
+                .on_hover_text(format!("{} version {}", theme::NAME, theme::VERSION));
             ui.separator();
             match network {
                 Network::Bitcoin => ui.label(RichText::new(" MAINNET ").strong().color(Color32::WHITE).background_color(theme::DANGER)),
@@ -1544,7 +1548,7 @@ fn information_ui(ui: &mut egui::Ui, logo: &theme::Logo) {
         ui.vertical(|ui| {
             ui.add_space(14.0);
             ui.label(title(theme::NAME, 30.0));
-            ui.label(RichText::new(format!("version {}", env!("CARGO_PKG_VERSION"))).color(theme::MUTED));
+            ui.label(RichText::new(format!("version {}", theme::VERSION)).color(theme::MUTED));
         });
     });
     ui.add_space(10.0);
@@ -2074,7 +2078,7 @@ impl eframe::App for App {
 pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(theme::NAME)
+            .with_title(format!("{} {}", theme::NAME, theme::VERSION))
             .with_icon(Arc::new(theme::icon())).with_inner_size([1000.0, 720.0]).with_min_inner_size([760.0, 520.0]),
         ..Default::default()
     };
