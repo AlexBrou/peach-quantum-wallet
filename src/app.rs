@@ -23,6 +23,11 @@ enum Msg {
     Synced(Option<f64>),
     Found(Box<Found>, VaultId, u64),
     SearchFailed(String),
+    /// A dry run's spend, found and checked: the vault and the funding transaction it spends.
+    DryRunFound(Box<Found>, VaultId, Box<bitcoin::Transaction>, u64),
+    DryRunFailed(String),
+    /// A regtest payment to the vault, made by nigiri's node and not broadcast: the dry run's funding transaction.
+    DryRunFunding(String),
     Broadcast(Txid),
     Rate(String, f64),
     Opened(Box<Session>),
@@ -73,6 +78,14 @@ enum SendState {
     Sent(Txid),
 }
 
+/// The Receive page's dry run: a spend of a coin to this vault, searched and checked but never broadcast.
+enum DryRun {
+    Idle,
+    Searching(Arc<Progress>, f64, VaultId),
+    /// The spend, the vault, the funding transaction and the coin's value.
+    Found(Box<Found>, VaultId, Box<bitcoin::Transaction>, u64),
+}
+
 pub struct App {
     logo: theme::Logo,
     /// The Settings form of an open session: the server, and the gap limit as typed.
@@ -113,6 +126,12 @@ pub struct App {
     override_reuse: bool,
     confirm_mainnet: bool,
     send: SendState,
+    // the dry run on the Receive page: the funding transaction as pasted, the address to pay
+    dry_funding: String,
+    dry_to: String,
+    dry: DryRun,
+    /// Set by the autopilot: press "Find dry-run spend" on the next frame.
+    press_dry: bool,
     show_unused: bool,
     /// The derivation of the receive vault on display, and whether its secrets are shown.
     recv_trace: Option<(VaultId, Arc<crate::derive::Trace>)>,
@@ -199,6 +218,10 @@ impl App {
             override_reuse: false,
             confirm_mainnet: false,
             send: SendState::Idle,
+            dry_funding: String::new(),
+            dry_to: String::new(),
+            dry: DryRun::Idle,
+            press_dry: false,
             show_unused: false,
             recv_trace: None,
             show_secrets: false,
@@ -353,7 +376,28 @@ impl App {
                 assert!(n >= 4 * 40, "a gap of 40 scans 40 vaults a level: {n}");
                 p.shoot(ctx, "15-settings-after")
             }
-            33 => std::process::exit(0),
+            // The dry run, on a fresh vault: a payment to it that is never broadcast, then a spend of it.
+            33 if idle => {
+                let s = self.session.as_mut().unwrap();
+                s.which = 0; // back to the best engine: the GPU when there is one
+                let mut w = s.wallet.lock().unwrap();
+                let id = w.fresh(80).unwrap();
+                self.dry_funding = crate::autopilot::funding_hex(&w.vault(id).spk, 1_000_000);
+                drop(w);
+                self.recv = Some(id);
+                self.recv_bits = 80;
+                self.dry_to = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080".into();
+                self.tab = Tab::Receive;
+                ctx.set_zoom_factor(0.6);
+                p.next();
+            }
+            34 if p.waited(1.0) => p.shoot(ctx, "16-dryrun-form"),
+            35 => {
+                self.press_dry = true;
+                p.next();
+            }
+            36 if matches!(self.dry, DryRun::Found(..)) && p.waited(0.5) => p.shoot(ctx, "17-dryrun-found"),
+            37 => std::process::exit(0),
             _ => {}
         }
         self.pilot = Some(p);
@@ -391,6 +435,21 @@ impl App {
                     self.send = SendState::Idle;
                     self.error = Some(e.clone());
                     self.log.push(format!("search: {e}"));
+                }
+                Msg::DryRunFound(f, id, funding, value) => {
+                    let DryRun::Searching(..) = self.dry else { continue };
+                    self.log.push(format!("dry run: spend found in {} tries, {:.1} s", f.tries, f.seconds));
+                    self.dry = DryRun::Found(f, id, funding, value);
+                }
+                Msg::DryRunFunding(hex) => {
+                    self.busy = None;
+                    self.log.push("nigiri made a payment to the vault (not broadcast)".into());
+                    self.dry_funding = hex;
+                }
+                Msg::DryRunFailed(e) => {
+                    self.dry = DryRun::Idle;
+                    self.error = Some(format!("dry run: {e}"));
+                    self.log.push(format!("dry run: {e}"));
                 }
                 Msg::Broadcast(txid) => {
                     self.busy = None;
@@ -1039,6 +1098,10 @@ impl App {
                     ui.colored_label(theme::OK, format!("Received: {}", v.status()));
                 }
             });
+            egui::CollapsingHeader::new(RichText::new("Test a spend of this vault (dry run)").strong())
+                .id_salt(("dryrun", id.bits, id.index))
+                .default_open(!matches!(self.dry, DryRun::Idle) || !self.dry_funding.is_empty())
+                .show(ui, |ui| self.dry_run_ui(ui, id, &w));
             script_ui(ui, &v.lock, &addr, id);
             if self.recv_trace.as_ref().is_none_or(|(t, _)| *t != id) {
                 match w.trace(id) {
@@ -1088,6 +1151,192 @@ impl App {
         }
     }
 
+    /// The dry run: paste a transaction that pays this vault, give an address, and get a spend of that whole coin,
+    /// searched and checked like a real one, to test on one's own node. Nothing is broadcast or reserved.
+    fn dry_run_ui(&mut self, ui: &mut egui::Ui, id: VaultId, w: &Wallet) {
+        let network = w.network;
+        let v = w.vault(id);
+        match &self.dry {
+            DryRun::Searching(p, expected, at) if *at == id => {
+                search_progress_ui(ui, p, *expected);
+                return;
+            }
+            DryRun::Searching(_, _, at) => {
+                ui.label(format!("A dry run of vault {} bits / {} is searching. Open that vault to follow it.", at.bits, at.index));
+                return;
+            }
+            DryRun::Found(f, at, funding, value) if *at == id => {
+                let (tx, funding, value) = (f.tx.clone(), funding.clone(), *value);
+                let fee = value.saturating_sub(tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>());
+                ui.colored_label(theme::OK, format!("Spend found in {} tries, {:.1} s, and checked here.", f.tries, f.seconds));
+                egui::Grid::new("dry-found").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                    ui.label("spends");
+                    ui.label(RichText::new(format!("{}:{} · {}", funding.compute_txid(), tx.input[0].previous_output.vout, sats(value))).monospace());
+                    ui.end_row();
+                    for o in &tx.output {
+                        ui.label(RichText::new("pays").strong());
+                        let a = Address::from_script(&o.script_pubkey, network).map(|a| a.to_string()).unwrap_or_default();
+                        ui.label(format!("{} to {a}", sats(o.value.to_sat())));
+                        ui.end_row();
+                    }
+                    ui.label("fee");
+                    ui.label(format!("{} ({} vB, {:.2} sat/vB)", sats(fee), tx.vsize(), fee as f64 / tx.vsize() as f64));
+                    ui.end_row();
+                    ui.label("checks");
+                    ui.label(format!(
+                        "Bitcoin Core consensus: accepted · one satoshi less: refused · relay limits: hold · no RBF · a forger is left {} arrangements",
+                        f.arrangements
+                    ));
+                    ui.end_row();
+                });
+                ui.add_space(6.0);
+                ui.colored_label(
+                    theme::DANGER,
+                    "This is a real, signed transaction. If it is broadcast, it moves the coin to the address above. It also \
+                     shows 9 of this vault's openings: keep it private. Check it only with testmempoolaccept, which sends nothing.",
+                );
+                let (package, alone) = crate::dryrun::node_commands(&funding, &tx);
+                hex_box(ui, "Funding transaction", &bitcoin::consensus::encode::serialize_hex(funding.as_ref()));
+                hex_box(ui, "Spend of the vault", &bitcoin::consensus::encode::serialize_hex(&tx));
+                ui.add_space(4.0);
+                ui.label("Check both on your own Bitcoin Core node (22 or later):");
+                hex_box(ui, "If the funding transaction is not broadcast yet: both together", &package);
+                hex_box(ui, "If it is already in the mempool or a block: the spend alone", &alone);
+                ui.label(RichText::new("Each result should say \"allowed\": true.").weak());
+                if ui.button("New dry run").clicked() {
+                    self.dry = DryRun::Idle;
+                }
+                return;
+            }
+            _ => {}
+        }
+        ui.label(
+            RichText::new(
+                "Paste a transaction that pays this vault. It can be one you have not broadcast. The wallet then \
+                 searches a spend of that whole coin to an address you choose, the same way as a real spend. Nothing \
+                 is broadcast: you get both transactions to check on your own node.",
+            )
+            .weak(),
+        );
+        egui::Grid::new("dry-form").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+            ui.label("Funding transaction (hex)");
+            ui.add(egui::TextEdit::multiline(&mut self.dry_funding).desired_rows(3).desired_width(520.0).font(egui::TextStyle::Monospace));
+            ui.end_row();
+            if network == Network::Regtest {
+                ui.label("");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.faucet_btc).desired_width(60.0));
+                    ui.label("BTC");
+                    let btc = self.faucet_btc.trim().parse::<f64>().ok().filter(|b| *b > 0.0 && b.is_finite());
+                    if ui
+                        .add_enabled(btc.is_some() && self.busy.is_none(), egui::Button::new("Make one with nigiri"))
+                        .on_hover_text(format!(
+                            "nigiri's Bitcoin Core wallet ({}) makes and signs a payment to this vault. It is not \
+                             broadcast and no block is mined.",
+                            chain::NIGIRI_RPC
+                        ))
+                        .clicked()
+                    {
+                        let (tx, addr, btc) = (self.tx.clone(), v.address.to_string(), btc.unwrap());
+                        self.busy = Some("nigiri: making a payment".into());
+                        std::thread::spawn(move || {
+                            let _ = match chain::core_unbroadcast_payment(chain::NIGIRI_RPC, chain::NIGIRI_RPC_AUTH, &addr, btc) {
+                                Ok(hex) => tx.send(Msg::DryRunFunding(hex)),
+                                Err(e) => tx.send(Msg::Error(format!("nigiri: {e:#}"))),
+                            };
+                        });
+                    }
+                    ui.label(RichText::new("signed by nigiri's node, not broadcast").weak());
+                });
+                ui.end_row();
+            }
+            ui.label("Pay to");
+            ui.add(egui::TextEdit::singleline(&mut self.dry_to).desired_width(520.0).hint_text("address"));
+            ui.end_row();
+            ui.label("Fee rate (sat/vB)");
+            ui.add(egui::TextEdit::singleline(&mut self.fee_rate).desired_width(80.0));
+            ui.end_row();
+        });
+        if self.dry_funding.trim().is_empty() {
+            return;
+        }
+        let funding = match crate::dryrun::parse_funding(&self.dry_funding, &v.spk) {
+            Ok(f) => f,
+            Err(e) => {
+                ui.colored_label(theme::DANGER, format!("{e:#}"));
+                return;
+            }
+        };
+        let to = match Address::from_str(self.dry_to.trim()).map_err(|e| e.to_string()).and_then(|a| a.require_network(network).map_err(|e| e.to_string())) {
+            Ok(a) => a,
+            Err(_) if self.dry_to.trim().is_empty() => {
+                ui.label(format!("Pays this vault {} (output {}). Now enter the address to pay.", sats(funding.value), funding.vout));
+                return;
+            }
+            Err(e) => {
+                ui.colored_label(theme::DANGER, format!("address: {e}"));
+                return;
+            }
+        };
+        let Some(fee_rate) = self.fee() else {
+            ui.colored_label(theme::DANGER, "enter a fee rate of at least 1 sat/vB");
+            return;
+        };
+        let to_spk = to.script_pubkey();
+        let sweep = match crate::dryrun::plan(&v.lock, &funding, &to_spk, fee_rate) {
+            Ok(s) => s,
+            Err(e) => {
+                ui.colored_label(theme::DANGER, format!("{e:#}"));
+                return;
+            }
+        };
+        ui.group(|ui| {
+            ui.label(format!(
+                "Spend {} (output {}): pay {} · fee {} for {} vB · no change",
+                sats(funding.value),
+                funding.vout,
+                sats(sweep.send),
+                sats(sweep.fee),
+                sweep.vsize
+            ));
+            if funding.outputs_to_vault > 1 {
+                ui.colored_label(theme::WARN, format!("This transaction pays the vault {} times; the dry run spends the first.", funding.outputs_to_vault));
+            }
+            if let Some(o) = w.vaults.values().find(|x| x.spk == to_spk) {
+                ui.colored_label(theme::WARN, format!("The address to pay is vault {} bits / {} of this wallet.", o.id.bits, o.id.index));
+            }
+            ui.label(format!(
+                "Search: 2^{:.2} expected tries{}",
+                v.lock.owner_tries().log2(),
+                match self.rate() {
+                    Some(r) => format!(", about {} here", duration(v.lock.owner_tries() / r)),
+                    None => String::new(),
+                }
+            ));
+        });
+        self.engine_picker(ui);
+        let send_busy = matches!(self.send, SendState::Searching(..));
+        if send_busy {
+            ui.label(RichText::new("A spend on the Send page is searching: wait for it, or cancel it, first.").weak());
+        }
+        if ui.add_enabled(!send_busy, primary("Find dry-run spend")).clicked() || std::mem::take(&mut self.press_dry) {
+            let engine = self.session.as_ref().unwrap().engine();
+            let (lock, spk, value, plan) = (v.lock.clone(), v.spk.clone(), funding.value, sweep.plan);
+            let funding_tx = Box::new(funding.tx);
+            let p = Arc::new(Progress::default());
+            self.dry = DryRun::Searching(p.clone(), lock.owner_tries(), id);
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let mut e = engine.lock().unwrap();
+                let res = search::search(&lock, &plan, e.as_mut(), &p).and_then(|f| verify::all(&f.tx, &spk, value).map(|_| f));
+                let _ = match res {
+                    Ok(f) => tx.send(Msg::DryRunFound(Box::new(f), id, funding_tx, value)),
+                    Err(err) => tx.send(Msg::DryRunFailed(format!("{err:#}"))),
+                };
+            });
+        }
+    }
+
     fn send_ui(&mut self, ui: &mut egui::Ui) {
         let Some(s) = &self.session else { return };
         let (wallet, chain) = (s.wallet.clone(), s.chain.clone());
@@ -1095,31 +1344,7 @@ impl App {
         // Searching, found, sent: their own panels.
         match &self.send {
             SendState::Searching(p, expected) => {
-                let (p, expected) = (p.clone(), *expected);
-                let tries = p.tries.load(Ordering::Relaxed) as f64;
-                let rate = p.rate();
-                ui.label(format!("Searching on {}", p.engine.lock().unwrap()));
-                ui.add(egui::ProgressBar::new((tries / expected).min(1.0) as f32).text(format!(
-                    "{:.2e} of {:.2e} expected tries ({:.0}%)",
-                    tries,
-                    expected,
-                    100.0 * tries / expected
-                )));
-                ui.label(format!(
-                    "{:.1} million tries/s · {} reports checked · expected about {} in all{}",
-                    rate / 1e6,
-                    p.reports.load(Ordering::Relaxed),
-                    duration(expected / rate.max(1.0)),
-                    match p.bump.load(Ordering::Relaxed) {
-                        0 => String::new(),
-                        b => format!(" · fee +{b} sats (nonce)"),
-                    }
-                ));
-                ui.label(RichText::new("A search may take several times the expected tries, or far fewer: each try is a fresh chance.").weak());
-                if ui.button("Cancel").clicked() {
-                    p.cancel.store(true, Ordering::Relaxed);
-                }
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
+                search_progress_ui(ui, p, *expected);
                 return;
             }
             SendState::Found(f, id, fee) => {
@@ -1327,7 +1552,11 @@ impl App {
                     }
                 });
                 self.engine_picker(ui);
-                if ui.add(primary("Find spend")).clicked() {
+                let dry_busy = matches!(self.dry, DryRun::Searching(..));
+                if dry_busy {
+                    ui.label(RichText::new("A dry run on the Receive page is searching: wait for it, or cancel it, first.").weak());
+                }
+                if ui.add_enabled(!dry_busy, primary("Find spend")).clicked() {
                     let engine = self.session.as_ref().unwrap().engine();
                     let (to, amount, fee) = (to.clone().unwrap(), amount.clone().unwrap(), fee.clone().unwrap());
                     match w.draft(id, op, &to, amount, fee, self.override_reuse, true) {
@@ -1494,6 +1723,48 @@ const SAFETY_NOTE: &str = "Ratings: a level's bits bound a forger who sees a spe
     computer to break its ordinary key; until then, and while unspent, every vault has about 150-bit security. \
     'A forgery pays above' is the PQSB paper's estimate of scale: the forger's tries priced as mining at today's \
     difficulty (2^79.04 hashes a block, 3.125 BTC). A vault holding more than that is worth attacking. Not a proof.";
+
+/// A running search: its engine, tries against the expected number, rate, and a Cancel button.
+fn search_progress_ui(ui: &mut egui::Ui, p: &Progress, expected: f64) {
+    let tries = p.tries.load(Ordering::Relaxed) as f64;
+    let rate = p.rate();
+    ui.label(format!("Searching on {}", p.engine.lock().unwrap()));
+    ui.add(egui::ProgressBar::new((tries / expected).min(1.0) as f32).text(format!(
+        "{:.2e} of {:.2e} expected tries ({:.0}%)",
+        tries,
+        expected,
+        100.0 * tries / expected
+    )));
+    ui.label(format!(
+        "{:.1} million tries/s · {} reports checked · expected about {} in all{}",
+        rate / 1e6,
+        p.reports.load(Ordering::Relaxed),
+        duration(expected / rate.max(1.0)),
+        match p.bump.load(Ordering::Relaxed) {
+            0 => String::new(),
+            b => format!(" · fee +{b} sats (nonce)"),
+        }
+    ));
+    ui.label(RichText::new("A search may take several times the expected tries, or far fewer: each try is a fresh chance.").weak());
+    if ui.button("Cancel").clicked() {
+        p.cancel.store(true, Ordering::Relaxed);
+    }
+    ui.ctx().request_repaint_after(Duration::from_millis(250));
+}
+
+/// A long hex string in a read-only box that wraps, with a Copy button.
+fn hex_box(ui: &mut egui::Ui, label: &str, hex: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).strong());
+        if ui.button("Copy").clicked() {
+            ui.ctx().copy_text(hex.to_string());
+        }
+    });
+    let mut shown = hex.to_string();
+    egui::ScrollArea::vertical().id_salt(label).max_height(90.0).show(ui, |ui| {
+        ui.add(egui::TextEdit::multiline(&mut shown).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).interactive(true));
+    });
+}
 
 fn safety_color(s: Safety) -> Color32 {
     match s {

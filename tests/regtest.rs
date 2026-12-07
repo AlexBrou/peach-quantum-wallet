@@ -103,3 +103,65 @@ fn esplora_level_80() {
 fn electrum_level_80() {
     round_trip(Kind::Electrum, &env("PQSB_ELECTRUM", "tcp://localhost:50000"), 80);
 }
+
+/// Bitcoin Core's JSON-RPC on nigiri (PQSB_RPC and PQSB_RPC_AUTH override the defaults).
+fn rpc(method: &str, params: serde_json::Value) -> serde_json::Value {
+    let (url, auth) = (env("PQSB_RPC", chain::NIGIRI_RPC), env("PQSB_RPC_AUTH", chain::NIGIRI_RPC_AUTH));
+    chain::core_rpc(&url, &auth, method, params).unwrap()
+}
+
+/// testmempoolaccept on these raw transactions: whether each is allowed, with the node's reason when not.
+fn accepted(txs: &[String]) -> Vec<(bool, String)> {
+    rpc("testmempoolaccept", serde_json::json!([txs]))
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["allowed"].as_bool().unwrap_or(false), format!("{}{}", r["reject-reason"], r["package-error"])))
+        .collect()
+}
+
+/// The Receive page's dry run, judged by Bitcoin Core itself: another wallet (the node's) signs a payment to a level-80
+/// vault without broadcasting it; the dry run spends that coin; testmempoolaccept accepts the pair, and refuses the
+/// spend changed by one satoshi. Then the payment is mined and the spend alone is accepted.
+#[test]
+#[ignore = "needs nigiri and a GPU (seconds) or minutes of CPU"]
+fn dry_run_accepted_by_bitcoin_core() {
+    use bitcoin::consensus::encode::serialize_hex;
+    let m = derive::parse_mnemonic(&derive::new_mnemonic(12).unwrap().to_string()).unwrap();
+    let lock = derive::Root::from_mnemonic(&m, "").unwrap().lock(1, pqsb::lock::level(80).unwrap(), 0).unwrap();
+    let addr = Address::from_script(&lock.script_pubkey(), Network::Regtest).unwrap();
+
+    // The payment to the vault, signed by the node's wallet and not broadcast.
+    // (The Receive page's "Make one with nigiri" button.)
+    let (url, auth) = (env("PQSB_RPC", chain::NIGIRI_RPC), env("PQSB_RPC_AUTH", chain::NIGIRI_RPC_AUTH));
+    let funding_hex = chain::core_unbroadcast_payment(&url, &auth, &addr.to_string(), 0.01).unwrap();
+    // Not broadcast: the node does not know it.
+    let txid = bitcoin::consensus::encode::deserialize::<bitcoin::Transaction>(&hex::decode(&funding_hex).unwrap()).unwrap().compute_txid();
+    assert!(chain::core_rpc(&url, &auth, "getmempoolentry", serde_json::json!([txid.to_string()])).is_err());
+
+    let f = pqsb::dryrun::parse_funding(&funding_hex, &lock.script_pubkey()).unwrap();
+    assert_eq!(f.value, 1_000_000);
+    let s = pqsb::dryrun::plan(&lock, &f, &to().script_pubkey(), 2.0).unwrap();
+    let mut engine = search::best_engine(false);
+    let found = search::search(&lock, &s.plan, engine.as_mut(), &Progress::default()).unwrap();
+    verify::all(&found.tx, &lock.script_pubkey(), f.value).unwrap();
+    let spend_hex = serialize_hex(&found.tx);
+    eprintln!("dry run: {} tries in {:.1} s on {}", found.tries, found.seconds, engine.name());
+
+    // Both together, the funding not broadcast: allowed.
+    let r = accepted(&[funding_hex.clone(), spend_hex.clone()]);
+    assert!(r.iter().all(|(ok, _)| *ok), "the node refused the pair: {r:?}");
+    // The node really checks the vault's script: one satoshi less under the same witness is refused.
+    let mut less = found.tx.clone();
+    less.output[0].value -= bitcoin::Amount::from_sat(1);
+    let r = accepted(&[funding_hex.clone(), serialize_hex(&less)]);
+    assert!(!r[1].0, "the node accepted a changed spend: {r:?}");
+    // The spend alone, before its funding exists: refused (missing inputs).
+    assert!(!accepted(std::slice::from_ref(&spend_hex))[0].0);
+
+    // Once the payment is mined, the spend alone: allowed.
+    rpc("sendrawtransaction", serde_json::json!([funding_hex]));
+    rpc("generatetoaddress", serde_json::json!([1, to().to_string()]));
+    let r = accepted(&[spend_hex]);
+    assert!(r[0].0, "the node refused the spend: {r:?}");
+}

@@ -458,6 +458,31 @@ pub fn spend_cost(lock: &PinLock, fee_rate: f64) -> u64 {
     (lock.spend_vsize(&[P2WSH_SPK]) as f64 * fee_rate).ceil() as u64
 }
 
+/// Everything of one coin to one output, no change: what is sent, the fee, the size, and the search's plan.
+pub struct Sweep {
+    pub send: u64,
+    pub fee: u64,
+    pub vsize: u64,
+    pub nonce_room: u64,
+    pub plan: Plan,
+}
+
+/// Plan a spend of the whole coin `outpoint` of `value` sats, locked by `lock`, to `to_spk`. The payment must stay
+/// above dust after the fee and the search's nonce room.
+pub fn sweep(lock: &PinLock, outpoint: OutPoint, value: u64, to_spk: &ScriptBuf, fee_rate: f64) -> anyhow::Result<Sweep> {
+    anyhow::ensure!(fee_rate >= 1.0, "the fee rate must be at least 1 sat/vB");
+    anyhow::ensure!(*to_spk != lock.script_pubkey(), "paying the vault back to itself would reuse its address");
+    let room = nonce_room(lock);
+    let dust_to = to_spk.minimal_non_dust().to_sat();
+    let vsize = lock.spend_vsize(&[to_spk.len()]);
+    let fee = (vsize as f64 * fee_rate).ceil() as u64;
+    let send = value.checked_sub(fee).filter(|s| *s >= dust_to + room).ok_or_else(|| {
+        anyhow::anyhow!("this coin of {} sats cannot pay the fee of {fee} sats and a payment above dust", fmt_sats(value))
+    })?;
+    let plan = Plan { outpoint, amount: value, outputs: vec![(to_spk.clone(), send)], absorber: 0, absorber_min: send - room };
+    Ok(Sweep { send, fee, vsize, nonce_room: room, plan })
+}
+
 impl Wallet {
     /// Check a spend and plan its search. `amount` None: send everything, no change. `override_reuse`: spend from a
     /// vault whose openings are already public (reduced security). `reserve`: hand out the change vault (for a
@@ -510,18 +535,7 @@ impl Wallet {
         let dust_to = to_spk.minimal_non_dust().to_sat();
         match amount {
             None => {
-                let vsize = lock.spend_vsize(&[to_spk.len()]);
-                let fee = (vsize as f64 * fee_rate).ceil() as u64;
-                let send = utxo.value.checked_sub(fee).filter(|s| *s >= dust_to + room).ok_or_else(|| {
-                    anyhow::anyhow!("this coin of {} sats cannot pay the fee of {fee} sats and a payment above dust", fmt_sats(utxo.value))
-                })?;
-                let plan = Plan {
-                    outpoint,
-                    amount: utxo.value,
-                    outputs: vec![(to_spk.clone(), send)],
-                    absorber: 0,
-                    absorber_min: send - room,
-                };
+                let Sweep { send, fee, vsize, plan, .. } = sweep(&lock, outpoint, utxo.value, &to_spk, fee_rate)?;
                 Ok(Draft {
                     from,
                     utxo,

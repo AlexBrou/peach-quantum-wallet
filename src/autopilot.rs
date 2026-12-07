@@ -72,3 +72,18 @@ fn bmp(w: usize, h: usize, px: &[egui::Color32]) -> Vec<u8> {
     }
     b
 }
+
+/// A payment of `value` sats to `spk` as another wallet would make it, never broadcast: for the dry-run screens.
+pub fn funding_hex(spk: &bitcoin::ScriptBuf, value: u64) -> String {
+    use bitcoin::{hashes::Hash, Amount, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Txid, Witness};
+    let mut w = Witness::new();
+    w.push([0x30; 71]);
+    w.push([0x02; 33]);
+    let tx = Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![TxIn { previous_output: OutPoint { txid: Txid::from_byte_array([5; 32]), vout: 1 }, script_sig: ScriptBuf::new(), sequence: Sequence::MAX, witness: w }],
+        output: vec![TxOut { value: Amount::from_sat(value), script_pubkey: spk.clone() }],
+    };
+    bitcoin::consensus::encode::serialize_hex(&tx)
+}

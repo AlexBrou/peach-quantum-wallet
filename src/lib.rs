@@ -8,6 +8,7 @@ pub mod secp;
 pub mod txbuild;
 pub mod verify;
 pub mod chain;
+pub mod dryrun;
 pub mod wallet;
 pub mod app;
 pub mod theme;

@@ -178,6 +178,12 @@ engines report the same locktimes for every offset the locktime can take in a bl
 * **Checks before broadcast.** Bitcoin Core's consensus library (libbitcoinconsensus) accepts the spend; the same witness
   paying one satoshi less is refused; the standard P2WSH relay limits hold (items of at most 80 bytes, a script under 3,600
   bytes); no input signals RBF. Nothing is public until you broadcast: discarding a found spend shows no opening.
+* **Dry run (Receive page).** To see that a vault can be spent before trusting it with coins: paste a transaction that
+  pays the vault (it need not be broadcast) and an address. The wallet searches a spend of that whole coin, runs the
+  checks above, and shows both transactions with the `bitcoin-cli testmempoolaccept` command for your own node (Bitcoin
+  Core 22 or later). That command validates without relaying. Both together if the payment is not broadcast yet;
+  the spend alone once it is. Nothing is broadcast or reserved. The spend is real and signed, though: if broadcast, it
+  moves the coin, and it shows 9 of the vault's openings, so keep it private.
 
 ## Tests
 
@@ -192,10 +198,11 @@ cargo test --release --test regtest -- --ignored --test-threads=1      # with ni
 | `tests/reference.rs` | seven spends **signed by the reference implementation** (`tests/fixtures/reference_spends.json`, levels 64, 72 and 80): from the seed alone this wallet derives the same lock, chooses the same openings and writes the same witness byte for byte, and Bitcoin Core's consensus library accepts each |
 | `tests/derivation.rs` | 72 pinned addresses (two seeds, both networks, every level, indexes 0, 1 and 1000): the backup format must never change; BIP 39's own seed vector; the setup rules of every derived lock; 12 or 24 words only |
 | `tests/spend.rs` | whole spends on the CPU engine accepted by consensus, final with no RBF, 51 witness items, 120 arrangements left, deterministic; every witness item altered, positions exchanged, items added or dropped, one satoshi less, another locktime, an RBF sequence, another payee, another vault, another amount: all refused |
+| `tests/dryrun.rs` | the dry run: a pasted transaction (spaces and line breaks ignored) found to pay the vault, its whole coin spent with no change and accepted by consensus, the node commands; not hex, a partial transaction, trailing bytes, a payment to another vault, paying the vault itself, a fee rate below 1 and a coin too small: all refused |
 | `tests/wallet.rs` | against an in-memory chain: fresh addresses never reused (handed out, funded or reserved for change), the 20-address gap of a restore, statuses and balances, the dust rule at its edge, one coin a spend, a vault paid twice needing the override after its first spend, no second broadcast, no payment to itself, change never the recipient and no payment to an own vault with history, mainnet levels, the history (amounts, fees, order), the ratings and the paper's 88-bit figure |
 | `tests/gpu.rs` (ignored) | the GPU reports exactly the CPU's locktimes at all 64 offsets of the locktime and on real jobs of every level; a level-80 spend on the GPU |
 | `tests/properties.rs` | random seeds, passphrases, coins, levels and indexes: every property the Lean spec proves, checked on the Rust derivation, and no secret shared with neighbouring vaults |
-| `tests/regtest.rs` (ignored) | over Electrum and Esplora: receive, pay with change, a restore from the seed, sweep the change; every spend relayed by Bitcoin Core and mined; level 80 on both |
+| `tests/regtest.rs` (ignored) | over Electrum and Esplora: receive, pay with change, a restore from the seed, sweep the change; every spend relayed by Bitcoin Core and mined; level 80 on both; the dry run judged by Bitcoin Core: a payment signed by the node's wallet and never broadcast, plus the dry-run spend, allowed together by `testmempoolaccept`, the spend one satoshi short refused, and the spend alone allowed once the payment is mined |
 | `src/*` unit tests | the paper's `r`, script numbers, the BIP 143 preimage against rust-bitcoin's, arrangements |
 
 The wallet-rule tests were checked by breaking the rules: with the dust threshold or the hand-out mark removed from
