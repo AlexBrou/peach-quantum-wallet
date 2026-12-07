@@ -1,6 +1,6 @@
 [package]
 name = "peach-quantum-wallet"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 description = "Peach Quantum Wallet: a desktop wallet for SegWit PQSB (the P2WSH lock with pins), regtest and mainnet"
